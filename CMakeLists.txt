@@ -46,6 +46,9 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
+    Core/Src/pid.c
+    Core/Src/CAN_receive.c
+    Core/Src/bsp_can.c
 )
 
 # Add include paths

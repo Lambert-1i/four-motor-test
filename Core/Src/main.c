@@ -19,7 +19,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "can.h"
-#include "usart.h"
+#include "usb_device.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
@@ -29,6 +29,7 @@
 #include "CAN_receive.h"
 #include "pid.h"
 #include <string.h>
+#include "usbd_cdc_if.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -69,16 +70,63 @@ static void plot_sample(uint32_t now, float set, float rpm, float cmd)
     if ((now - last_plot_ms) < PLOT_PERIOD_MS) return;
     last_plot_ms = now;
     
-    // If UART is busy, skip this frame to avoid blocking the motor loop
-    if (huart1.gState != HAL_UART_STATE_READY) return; 
+    // Format the data
+    int n = snprintf(plot_buf, sizeof(plot_buf), "%d,%d\r\n", (int)set, (int)rpm);
     
-    int set_int = (int)set;
-    int rpm_int = (int)rpm;
+    // Send data over the USB Virtual COM Port
+    CDC_Transmit_FS((uint8_t*)plot_buf, n);
+}
+// --- MOTOR CONTROL STRUCT (Mimics DJI's chassis_move_t) ---
+typedef struct {
+    pid_type_def speed_pid;           // The PID controller
+    const motor_measure_t *measure;   // Pointer to CAN feedback data
+    float speed_set;                  // Target speed (RPM)
+    float current_speed;              // Filtered actual speed (RPM)
+    int16_t give_current;             // Output to send to CAN
+} single_motor_t;
+
+// Global instance of our motor
+single_motor_t my_motor;
+
+// --- INITIALIZATION ---
+static void motor_init(single_motor_t *motor)
+{
+    // 1. PID Parameters (Restored to a stable baseline)
+    const static fp32 speed_pid_params[3] = { 12.0f, 0.5f, 0.0f }; // Kp, Ki, Kd
+    const static fp32 max_out = 16000.0f;
+    const static fp32 max_iout = 8000.0f;
     
-    // We still pass 'cmd' into the function, but we don't print it
-    snprintf(plot_buf, sizeof(plot_buf), "%d,%d\r\n", set_int, rpm_int);
+    // 2. Initialize PID
+    PID_init(&motor->speed_pid, PID_POSITION, speed_pid_params, max_out, max_iout);
     
-    HAL_UART_Transmit(&huart1, (uint8_t *)plot_buf, strlen(plot_buf), 10); 
+    // 3. Link the CAN feedback pointer
+    motor->measure = get_chassis_motor_measure_point();
+    
+    // 4. Set default target
+    motor->speed_set = 200.0f; 
+    motor->current_speed = 0.0f;
+    motor->give_current = 0;
+}
+
+// --- FEEDBACK UPDATE ---
+static void motor_feedback_update(single_motor_t *motor)
+{
+    // Read raw RPM from CAN
+    float raw_rpm = (float)motor->measure->speed_rpm;
+    
+    // Apply Low-Pass Filter (Crucial for stability!)
+    // 0.1 means 10% new data, 90% old data.
+    motor->current_speed = (0.1f * raw_rpm) + (0.9f * motor->current_speed);
+}
+
+// --- CONTROL LOOP ---
+static void motor_control_loop(single_motor_t *motor)
+{
+    // Calculate PID using the FILTERED speed
+    PID_calc(&motor->speed_pid, motor->current_speed, motor->speed_set);
+    
+    // Assign output to struct
+    motor->give_current = (int16_t)motor->speed_pid.out;
 }
 /* USER CODE END 0 */
 
@@ -112,54 +160,40 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_CAN1_Init();
-  MX_USART1_UART_Init();
+  MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 2 */
   can_filter_init();
   printf("setpoint,rpm\n");
   HAL_Delay(50);
+
+  // Initialize the motor struct and PID
+  motor_init(&my_motor);
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
-  /* Tuning values for a free-spinning M3508 */
-  static const fp32 SPEED_PID[3] = { 8.5f, 0.1f, 0.1f };   /* Kp, Ki, Kd */
-  #define SPEED_MAX_OUT     16000.0f
-  #define SPEED_MAX_IOUT     1000.0f
-  
-  /* ---- PID state ---- */
-  pid_type_def speed_pid;
-  float setpoint_rpm = 200.0f;
-  float filtered_rpm = 0.0f;
-
-  /* Initialize the PID once before the loop */
-  PID_init(&speed_pid, PID_POSITION, SPEED_PID, SPEED_MAX_OUT, SPEED_MAX_IOUT);
-
   while (1)
   {
     /* USER CODE END WHILE */
 
-    /* USER CODE BEGIN 3 */
+        /* USER CODE BEGIN 3 */
     uint32_t now_ms = HAL_GetTick();
     
-    /* ---- 1. Read feedback ---- */
-    const motor_measure_t *m = get_chassis_motor_measure_point();
-    fp32 raw_rpm = (fp32)m->speed_rpm;
-
-    /* ---- 2. PID calculate (Feedback, Setpoint) ---- */
-
-    filtered_rpm = (0.1f * raw_rpm) + (0.9f * filtered_rpm);
-    fp32 cmd = PID_calc(&speed_pid, filtered_rpm, setpoint_rpm);
-
-    /* ---- 3. Send to motor ---- */
-    CAN_cmd_chassis((int16_t)cmd);
+    // 1. Update feedback (reads CAN and filters)
+    motor_feedback_update(&my_motor);
     
-    /* ---- 4. Plot and Delay ---- */
-    plot_sample(now_ms, setpoint_rpm, filtered_rpm, cmd);
+    // 2. Calculate PID
+    motor_control_loop(&my_motor);
     
-    // 100 Hz loop: crucial for the DJI PID to work correctly!
+    // 3. Send to motor
+    CAN_cmd_chassis(my_motor.give_current);
+    
+    // 4. Plot
+    plot_sample(now_ms, my_motor.speed_set, my_motor.current_speed, my_motor.give_current);
+    
+    // 5. Delay (100 Hz)
     HAL_Delay(10); 
-
   }
   /* USER CODE END 3 */
 }
@@ -188,7 +222,7 @@ void SystemClock_Config(void)
   RCC_OscInitStruct.PLL.PLLM = 6;
   RCC_OscInitStruct.PLL.PLLN = 168;
   RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
-  RCC_OscInitStruct.PLL.PLLQ = 4;
+  RCC_OscInitStruct.PLL.PLLQ = 7;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
     Error_Handler();
