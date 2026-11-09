@@ -65,7 +65,7 @@ static uint32_t last_plot_ms = 0;
 #define PLOT_PERIOD_MS 20
 static char plot_buf[96];
 
-static void plot_sample(uint32_t now, float set, float rpm, float cmd)
+static void plot_sample(uint32_t now, float set, float rpm)
 {
     if ((now - last_plot_ms) < PLOT_PERIOD_MS) return;
     last_plot_ms = now;
@@ -92,7 +92,7 @@ single_motor_t my_motor;
 static void motor_init(single_motor_t *motor)
 {
     // 1. PID Parameters (Restored to a stable baseline)
-    const static fp32 speed_pid_params[3] = { 12.0f, 0.5f, 0.0f }; // Kp, Ki, Kd
+    const static fp32 speed_pid_params[3] = { 8.5f, 0.1f, 0.0f }; // Kp 2, Ki 0.3, Kd
     const static fp32 max_out = 16000.0f;
     const static fp32 max_iout = 8000.0f;
     
@@ -103,7 +103,7 @@ static void motor_init(single_motor_t *motor)
     motor->measure = get_chassis_motor_measure_point();
     
     // 4. Set default target
-    motor->speed_set = 200.0f; 
+    motor->speed_set = 500.0f; 
     motor->current_speed = 0.0f;
     motor->give_current = 0;
 }
@@ -116,7 +116,7 @@ static void motor_feedback_update(single_motor_t *motor)
     
     // Apply Low-Pass Filter (Crucial for stability!)
     // 0.1 means 10% new data, 90% old data.
-    motor->current_speed = (0.1f * raw_rpm) + (0.9f * motor->current_speed);
+    motor->current_speed = (0.05f * raw_rpm) + (0.95f * motor->current_speed);
 }
 
 // --- CONTROL LOOP ---
@@ -190,7 +190,7 @@ int main(void)
     CAN_cmd_chassis(my_motor.give_current);
     
     // 4. Plot
-    plot_sample(now_ms, my_motor.speed_set, my_motor.current_speed, my_motor.give_current);
+    plot_sample(now_ms, my_motor.speed_set, my_motor.current_speed);
     
     // 5. Delay (100 Hz)
     HAL_Delay(10); 
