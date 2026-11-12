@@ -49,6 +49,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/pid.c
     Core/Src/CAN_receive.c
     Core/Src/bsp_can.c
+    Core/Src/motor.c
 )
 
 # Add include paths

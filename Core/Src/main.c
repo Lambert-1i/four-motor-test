@@ -30,6 +30,7 @@
 #include "pid.h"
 #include <string.h>
 #include "usbd_cdc_if.h"
+#include "motor.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -65,69 +66,24 @@ static uint32_t last_plot_ms = 0;
 #define PLOT_PERIOD_MS 20
 static char plot_buf[96];
 
-static void plot_sample(uint32_t now, float set, float rpm)
+static void plot_sample(uint32_t now, float set, float rpm1, float rpm2, float rpm3, float rpm4)
 {
     if ((now - last_plot_ms) < PLOT_PERIOD_MS) return;
     last_plot_ms = now;
     
     // Format the data
-    int n = snprintf(plot_buf, sizeof(plot_buf), "%d,%d\r\n", (int)set, (int)rpm);
+    int n = snprintf(plot_buf, sizeof(plot_buf), "%d,%d\r\n", (int)set, (int)rpm1, (int)rpm2, (int)rpm3, (int)rpm4);
     
     // Send data over the USB Virtual COM Port
     CDC_Transmit_FS((uint8_t*)plot_buf, n);
 }
-// --- MOTOR CONTROL STRUCT (Mimics DJI's chassis_move_t) ---
-typedef struct {
-    pid_type_def speed_pid;           // The PID controller
-    const motor_measure_t *measure;   // Pointer to CAN feedback data
-    float speed_set;                  // Target speed (RPM)
-    float current_speed;              // Filtered actual speed (RPM)
-    int16_t give_current;             // Output to send to CAN
-} single_motor_t;
 
-// Global instance of our motor
-single_motor_t my_motor;
+// Create an instance of the motor class
+motor_t my_motor1;
+motor_t my_motor2;
+motor_t my_motor3;
+motor_t my_motor4;
 
-// --- INITIALIZATION ---
-static void motor_init(single_motor_t *motor)
-{
-    // 1. PID Parameters (Restored to a stable baseline)
-    const static fp32 speed_pid_params[3] = { 8.5f, 0.1f, 0.0f }; // Kp 2, Ki 0.3, Kd
-    const static fp32 max_out = 16000.0f;
-    const static fp32 max_iout = 8000.0f;
-    
-    // 2. Initialize PID
-    PID_init(&motor->speed_pid, PID_POSITION, speed_pid_params, max_out, max_iout);
-    
-    // 3. Link the CAN feedback pointer
-    motor->measure = get_chassis_motor_measure_point();
-    
-    // 4. Set default target
-    motor->speed_set = 500.0f; 
-    motor->current_speed = 0.0f;
-    motor->give_current = 0;
-}
-
-// --- FEEDBACK UPDATE ---
-static void motor_feedback_update(single_motor_t *motor)
-{
-    // Read raw RPM from CAN
-    float raw_rpm = (float)motor->measure->speed_rpm;
-    
-    // Apply Low-Pass Filter (Crucial for stability!)
-    // 0.1 means 10% new data, 90% old data.
-    motor->current_speed = (0.05f * raw_rpm) + (0.95f * motor->current_speed);
-}
-
-// --- CONTROL LOOP ---
-static void motor_control_loop(single_motor_t *motor)
-{
-    // Calculate PID using the FILTERED speed
-    PID_calc(&motor->speed_pid, motor->current_speed, motor->speed_set);
-    
-    // Assign output to struct
-    motor->give_current = (int16_t)motor->speed_pid.out;
-}
 /* USER CODE END 0 */
 
 /**
@@ -166,8 +122,18 @@ int main(void)
   printf("setpoint,rpm\n");
   HAL_Delay(50);
 
-  // Initialize the motor struct and PID
-  motor_init(&my_motor);
+    // Initialize the motor library
+  Motor_Init(&my_motor1, get_chassis_motor_measure_point(0));
+  Motor_Init(&my_motor2, get_chassis_motor_measure_point(1));
+  Motor_Init(&my_motor3, get_chassis_motor_measure_point(2));
+  Motor_Init(&my_motor4, get_chassis_motor_measure_point(3));  
+  
+  // Set the target speed
+  Motor_SetSpeed(&my_motor1, 500.0f);
+  Motor_SetSpeed(&my_motor2, 500.0f);
+  Motor_SetSpeed(&my_motor3, 500.0f);
+  Motor_SetSpeed(&my_motor4, 500.0f);
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -177,22 +143,27 @@ int main(void)
   {
     /* USER CODE END WHILE */
 
-        /* USER CODE BEGIN 3 */
+    /* USER CODE BEGIN 3 */
     uint32_t now_ms = HAL_GetTick();
     
-    // 1. Update feedback (reads CAN and filters)
-    motor_feedback_update(&my_motor);
-    
-    // 2. Calculate PID
-    motor_control_loop(&my_motor);
-    
-    // 3. Send to motor
-    CAN_cmd_chassis(my_motor.give_current);
+    // 1. Library reads CAN & filters
+    Motor_UpdateFeedback(&my_motor1);
+    Motor_UpdateFeedback(&my_motor2);
+    Motor_UpdateFeedback(&my_motor3);
+    Motor_UpdateFeedback(&my_motor4);
+
+    // 2. Library calculates PID + FF
+    Motor_CalculateOutput(&my_motor1);
+    Motor_CalculateOutput(&my_motor2);
+    Motor_CalculateOutput(&my_motor3);
+    Motor_CalculateOutput(&my_motor4);
+
+    // 3. Send to CAN (M1 gets the current, M2 gets 0)
+    CAN_cmd_chassis(my_motor1.give_current, my_motor2.give_current,my_motor3.give_current,my_motor4.give_current);
     
     // 4. Plot
-    plot_sample(now_ms, my_motor.speed_set, my_motor.current_speed);
+    plot_sample(now_ms, my_motor1.speed_set, my_motor1.current_speed,my_motor2.current_speed,my_motor3.current_speed,my_motor4.current_speed);
     
-    // 5. Delay (100 Hz)
     HAL_Delay(10); 
   }
   /* USER CODE END 3 */
