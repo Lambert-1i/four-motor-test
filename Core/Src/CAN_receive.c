@@ -31,11 +31,12 @@ extern CAN_HandleTypeDef hcan1;
         (ptr)->speed_rpm = (int16_t)((data)[2] << 8 | (data)[3]);      \
         (ptr)->given_current = (int16_t)((data)[4] << 8 | (data)[5]);  \
         (ptr)->temperate = (data)[6];                                   \
+        (ptr)->last_update_ms = HAL_GetTick();                          \
     }
 /*
 motor data,  0:chassis motor1 3508;1:chassis motor3 3508;2:chassis motor3 3508;3:chassis motor4 3508;
 4:yaw gimbal motor 6020;5:pitch gimbal motor 6020;6:trigger motor 2006;*/
-static motor_measure_t motor_chassis;
+static motor_measure_t motor_chassis[4];
 
 static CAN_TxHeaderTypeDef  chassis_tx_message;
 static uint8_t              chassis_can_send_data[8];
@@ -138,5 +139,5 @@ void CAN_cmd_chassis(int16_t motor1, int16_t motor2, int16_t motor3, int16_t mot
   */
 const motor_measure_t *get_chassis_motor_measure_point(uint8_t i)
 {
-    return &motor_chassis[(i & 0x03)];
+    return &motor_chassis[i & 0x03];
 }

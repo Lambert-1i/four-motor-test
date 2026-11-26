@@ -13,7 +13,7 @@ void can_filter_init(void)
     can_filter_st.FilterScale = CAN_FILTERSCALE_32BIT;
     can_filter_st.FilterIdHigh = (uint16_t)(0x201 << 5);
     can_filter_st.FilterIdLow = 0x0000;
-    can_filter_st.FilterMaskIdHigh = (uint16_t)(0x7FF << 5);
+    can_filter_st.FilterMaskIdHigh = (uint16_t)(0x7FC << 5);
     can_filter_st.FilterMaskIdLow = 0x0000;
     can_filter_st.FilterBank = 0;
     can_filter_st.FilterFIFOAssignment = CAN_RX_FIFO0;

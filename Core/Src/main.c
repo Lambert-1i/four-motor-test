@@ -19,7 +19,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "can.h"
-#include "usb_device.h"
+#include "usart.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
@@ -29,7 +29,6 @@
 #include "CAN_receive.h"
 #include "pid.h"
 #include <string.h>
-#include "usbd_cdc_if.h"
 #include "motor.h"
 /* USER CODE END Includes */
 
@@ -62,6 +61,14 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+extern UART_HandleTypeDef huart2;   // or just include "usart.h"
+
+static void uart2_send(const char *buf, uint16_t len)
+{
+    HAL_UART_Transmit(&huart2, (uint8_t *)buf, len, 10);
+}
+
 static uint32_t last_plot_ms = 0;
 #define PLOT_PERIOD_MS 20
 static char plot_buf[96];
@@ -72,10 +79,12 @@ static void plot_sample(uint32_t now, float set, float rpm1, float rpm2, float r
     last_plot_ms = now;
     
     // Format the data
-    int n = snprintf(plot_buf, sizeof(plot_buf), "%d,%d\r\n", (int)set, (int)rpm1, (int)rpm2, (int)rpm3, (int)rpm4);
+    int n = snprintf(plot_buf, sizeof(plot_buf), "%d,%d,%d,%d,%d\r\n", (int)set, (int)rpm1, (int)rpm2, (int)rpm3, (int)rpm4);
     
-    // Send data over the USB Virtual COM Port
-    CDC_Transmit_FS((uint8_t*)plot_buf, n);
+    if (n < 0) n = 0;
+    if (n >= (int)sizeof(plot_buf)) n = sizeof(plot_buf) - 1;
+    if (n > 0) uart2_send(plot_buf, (uint16_t)n);
+
 }
 
 // Create an instance of the motor class
@@ -116,10 +125,10 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_CAN1_Init();
-  MX_USB_DEVICE_Init();
+  MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
   can_filter_init();
-  printf("setpoint,rpm\n");
+  printf("setpoint,rpm1,rpm2,rpm3,rpm4\n");
   HAL_Delay(50);
 
     // Initialize the motor library
@@ -215,7 +224,11 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
-
+int __io_putchar(int ch)
+{
+    HAL_UART_Transmit(&huart2, (uint8_t *)&ch, 1, 10);
+    return ch;
+}
 /* USER CODE END 4 */
 
 /**

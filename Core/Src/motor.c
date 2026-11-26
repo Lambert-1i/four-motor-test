@@ -1,5 +1,6 @@
 #include "motor.h"
 #include "main.h"
+#include <stddef.h> 
 
 // Initialize the motor controller
 void Motor_Init(motor_t *motor, const motor_measure_t *measure_ptr)
@@ -24,6 +25,7 @@ void Motor_Init(motor_t *motor, const motor_measure_t *measure_ptr)
 // Update the filtered feedback
 void Motor_UpdateFeedback(motor_t *motor)
 {
+    if (motor->measure->last_update_ms == 0) return;   // no frame yet
     float raw_rpm = (float)motor->measure->speed_rpm;
     motor->current_speed = (motor->filter_alpha * raw_rpm) + ((1.0f - motor->filter_alpha) * motor->current_speed);
 }
@@ -31,6 +33,16 @@ void Motor_UpdateFeedback(motor_t *motor)
 // Calculate PID + Feedforward
 void Motor_CalculateOutput(motor_t *motor)
 {
+    // Safety: no fresh feedback yet, or none in the last 100 ms
+    // → drop to 0 and keep the integrator clear.
+    uint32_t last = motor->measure->last_update_ms;
+    if (last == 0 || (HAL_GetTick() - last) > 100)
+    {
+        PID_clear(&motor->speed_pid);
+        motor->give_current = 0;
+        return;
+    }
+
     // 1. Feedforward
     float ff_output = motor->Kff * motor->speed_set;
     
