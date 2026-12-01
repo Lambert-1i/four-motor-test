@@ -32,8 +32,7 @@ message("Build type: " ${CMAKE_BUILD_TYPE})
 enable_language(C ASM)
 
 # Create an executable object type
-add_executable(${CMAKE_PROJECT_NAME}
-    Core/Inc/struct_typedef.h)
+add_executable(${CMAKE_PROJECT_NAME})
 
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)
@@ -46,15 +45,17 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
-    Core/Src/pid.c
-    Core/Src/CAN_receive.c
-    Core/Src/bsp_can.c
-    Core/Src/motor.c
+    UserCode/Src/bsp_can.c
+    UserCode/Src/CAN_receive.c
+    UserCode/Src/motor.c
+    UserCode/Src/pid.c
+    UserCode/Src/chassis.c
 )
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined include paths
+    UserCode/Inc
 )
 
 # Add project symbols (macros)
